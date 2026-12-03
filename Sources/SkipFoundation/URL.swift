@@ -1,5 +1,4 @@
 // Copyright 2023–2026 Skip
-// SPDX-License-Identifier: MPL-2.0
 // This code is adapted from https://github.com/swiftlang/swift-corelibs-foundation/blob/main/Sources/Foundation/URL.swift which has the following license:
 
 //===----------------------------------------------------------------------===//
@@ -140,16 +139,21 @@ public struct URL : Hashable, CustomStringConvertible, Codable, KotlinConverting
         do {
             self.platformValue = java.net.URI(string) // throws on malformed
         } catch {
-            guard encodingInvalidCharacters, let queryIndex = string.firstIndex(of: "?") else {
+            guard encodingInvalidCharacters else {
                 return nil
             }
-            // As of iOS 17, URLs are automatically encoded if needed. We're only doing the query
-            let base = string.prefix(upTo: queryIndex)
-            let query = string.suffix(from: queryIndex + 1)
-            let queryItems = URLQueryItem.from(query)?.map { URLQueryItem(name: $0.name.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlQueryAllowed) ?? "", value: $0.value?.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlQueryAllowed)) }
-            let encodedQuery = URLQueryItem.queryString(from: queryItems)
+            // As of iOS 17, URLs are automatically encoded if needed. We're only doing the query and fragment
+            let baseAndFragment = string.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            let baseAndQuery = baseAndFragment[0].split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+            var encoded = baseAndQuery[0]
+            if baseAndQuery.count > 1 {
+                encoded += "?" + URL.encodingIfInvalid(baseAndQuery[1], prefix: "?")
+            }
+            if baseAndFragment.count > 1 {
+                encoded += "#" + URL.encodingIfInvalid(baseAndFragment[1], prefix: "#")
+            }
             do {
-                self.platformValue = java.net.URI(base + "?" + (encodedQuery ?? ""))
+                self.platformValue = java.net.URI(encoded)
             } catch {
                 return nil
             }
@@ -160,6 +164,18 @@ public struct URL : Hashable, CustomStringConvertible, Codable, KotlinConverting
         if isDir == true, let p = self.platformValue.path, !p.isEmpty, p != "/", p.hasSuffix("/") {
             // store the platform value without a trailing slash
             self.platformValue = java.net.URI(self.platformValue.scheme, nil, String(p.dropLast()), self.platformValue.query, self.platformValue.fragment)
+        }
+    }
+
+    /// Percent-encode the given query or fragment if it contains invalid characters.
+    ///
+    /// Like Darwin, we leave a valid component alone, but encode all of an invalid one, including any `%`.
+    private static func encodingIfInvalid(_ component: String, prefix: String) -> String {
+        do {
+            java.net.URI(prefix + component) // throws on malformed
+            return component
+        } catch {
+            return component.addingPercentEncoding(withAllowedCharacters: CharacterSet.urlQueryAllowed) ?? component
         }
     }
 
